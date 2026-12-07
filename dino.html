@@ -1,0 +1,640 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>👑 SSR 초대박 공룡 JACKPOT 👑</title>
+<link rel="icon" href="data:,">
+<style>
+  html,body{margin:0;min-height:100%;background:#2a004f;font-family:Impact,"Malgun Gothic",sans-serif}
+  body{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;min-height:100vh;overflow:hidden;
+    background:repeating-conic-gradient(from 0deg,#ff0080 0 6deg,#ffd000 6deg 12deg,#7a00ff 12deg 18deg,#00d4ff 18deg 24deg)}
+  canvas{width:min(100vw,calc((100vh - 80px)*2));aspect-ratio:2/1;touch-action:none;display:block;
+    border:6px ridge #ffd54a;box-sizing:border-box;box-shadow:0 0 25px #fff,0 0 60px #ff00c8}
+  nav{position:relative;z-index:1;display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
+  button{font:900 20px Impact,"Malgun Gothic",sans-serif;color:#fff;padding:9px 22px;cursor:pointer;border-radius:40px;
+    border:5px ridge #ffd54a;background:linear-gradient(#ff7ad9,#e0005a 50%,#8a0035);
+    text-shadow:2px 2px 0 #000,0 0 8px #fff;box-shadow:0 0 12px #0ff,0 0 24px #f0f;touch-action:none;user-select:none}
+  button:focus-visible{outline:4px solid #fff}
+</style>
+</head>
+<body>
+<canvas id="c" width="1200" height="600" role="img" aria-label="점프해서 장애물을 피하는 공룡 게임. Space 또는 위쪽 화살표로 점프, 아래쪽 화살표로 숙이기"></canvas>
+<nav>
+  <button id="jump">💎 점프! (Space) 💎</button>
+  <button id="duck">🔥 숙이기 (↓) 🔥</button>
+  <button id="calm" aria-pressed="false">✨ 연출 줄이기</button>
+</nav>
+<script>
+"use strict";
+const W = 1200, H = 600, GROUND = 460, DX = 130;
+const cv = document.getElementById("c"), main = cv.getContext("2d");
+let g = main;
+
+// ---------- 게임 규칙 ----------
+const hit = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+const speedAt = score => Math.min(8 + score / 100, 16);
+const dinoBox = s => s.duck && s.y === 0
+  ? { x: DX + 8, y: GROUND - 42, w: 70, h: 42 }
+  : { x: DX + 12, y: GROUND - 72 - s.y, w: 44, h: 68 };
+
+let best = 0;
+try { best = +localStorage.getItem("dinoJackpotBest") || 0; } catch {}
+const addScore = (list, n) => [...list, n].sort((a, b) => b - a).slice(0, 5);
+let top5 = best ? [best] : [];
+try {
+  const saved = JSON.parse(localStorage.getItem("dinoJackpotTop"));
+  if (Array.isArray(saved)) top5 = saved.filter(Number.isFinite).slice(0, 5);
+} catch {}
+let s, mode = "ready", banner = 0, parts = [], t = 0;
+let calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+let fx = [], trail = [], shake = 0;
+const fresh = () => ({ sliding: false, y: 0, vy: 0, duck: false, score: 0, next: 60, obs: [], dist: 0, over: 0 });
+s = fresh();
+
+function jump() {
+  if (mode === "paused") { mode = "run"; return; }
+  if (mode === "ready" || (mode === "over" && t - s.over > 30)) {
+    s = fresh(); parts = []; fx = []; trail = []; shake = 0; mode = "run"; banner = 0; return;
+  }
+  if (mode === "run" && s.y === 0) { s.vy = 15; boom("jump"); }
+}
+
+const WORDS = {
+  jump: ["점프!!!", "飛べ!!", "SUPER JUMP", "하늘까지!!"],
+  land: ["쿠광!!!", "ドーン!!", "BOOM!!", "착지 대박!!"],
+  slide: ["슬라이딩!!!", "ズザーッ!!", "SLIDE!!", "미끄덩 JACKPOT"],
+};
+function boom(kind) {
+  if (calm) return;
+  const x = DX + 40, y = GROUND - (kind === "jump" ? 30 : 10);
+  burst(x, y, 70);
+  for (let i = 0; i < 4; i++) fx.push({ x, y, age: -i * 4 });
+  const list = WORDS[kind];
+  fx.push({ x: 300 + Math.random() * 380, y: 255 + Math.random() * 100, age: 0,
+    word: list[Math.random() * list.length | 0], rot: Math.random() * .7 - .35 });
+  shake = 24;
+}
+function stepFx() {
+  shake *= .92;
+  if (shake < .5) shake = 0;
+  for (const f of fx) f.age++;
+  fx = fx.filter(f => f.age < 40);
+  const sliding = mode === "run" && s.duck && s.y === 0;
+  if (sliding && !s.sliding) boom("slide");
+  s.sliding = sliding;
+  if (sliding && !calm) {
+    shake = Math.max(shake, 9);
+    for (let i = 0; i < 4; i++)
+      parts.push({ x: DX + 20, y: GROUND - 6, vx: -6 - Math.random() * 14, vy: -Math.random() * 9, life: 45,
+        e: ["🔥", "⚡", "✨", "💥"][i], size: 18 + Math.random() * 22 });
+  }
+  if (!calm && mode === "run" && (s.y > 0 || sliding)) trail.push({ y: s.y, duck: sliding });
+  else trail.shift();
+  if (trail.length > 12) trail.shift();
+  if (parts.length > 350) parts.splice(0, parts.length - 350);
+}
+
+function spawn() {
+  if (s.score > 150 && Math.random() < .3) {
+    // 낮은 익룡은 점프, 가운데는 숙이기, 높은 익룡은 그냥 통과
+    const bottom = [8, 50, 120][Math.random() * 3 | 0];
+    s.obs.push({ bird: true, x: W, y: GROUND - bottom - 36, w: 56, h: 36 });
+  } else {
+    const n = 1 + (Math.random() * 3 | 0), h = 46 + Math.random() * 24;
+    s.obs.push({ x: W, y: GROUND - h, w: n * 26, h, n });
+  }
+}
+
+function step() {
+  t++;
+  if (mode !== "paused") { stepParts(); stepFx(); }
+  if (mode !== "run") return;
+  const speed = speedAt(s.score), before = s.score;
+  s.score += speed * .025;
+  s.dist += speed;
+  if (s.vy || s.y) {
+    s.y += s.vy; s.vy -= s.duck ? 2 : .8;
+    if (s.y <= 0) { s.y = 0; s.vy = 0; boom("land"); }
+  }
+  if (--s.next <= 0) { spawn(); s.next = 45 + Math.random() * 45; }
+  for (const o of s.obs) o.x -= speed;
+  s.obs = s.obs.filter(o => o.x + o.w > 0);
+
+  if ((s.score / 100 | 0) > (before / 100 | 0)) { banner = 110; burst(600, 260, 90); }
+  if (banner) banner--;
+
+  // 장애물 판정은 그림보다 살짝 좁게
+  if (s.obs.some(o => hit(dinoBox(s), { x: o.x + 4, y: o.y + 4, w: o.w - 8, h: o.h - 4 }))) {
+    mode = "over"; s.over = t; banner = 0;
+    best = Math.max(best, s.score | 0);
+    top5 = addScore(top5, s.score | 0);
+    try {
+      localStorage.setItem("dinoJackpotBest", best);
+      localStorage.setItem("dinoJackpotTop", JSON.stringify(top5));
+    } catch {}
+    burst(DX + 40, GROUND - 40 - s.y, 60);
+  }
+}
+
+function burst(x, y, n) {
+  if (calm) return;
+  for (let i = 0; i < n; i++)
+    parts.push({ x, y, vx: Math.random() * 16 - 8, vy: Math.random() * -14, life: 90,
+      e: ["🪙", "💎", "⭐", "✨", "💖"][i % 5], size: 16 + Math.random() * 20 });
+}
+function stepParts() {
+  for (const p of parts) { p.x += p.vx; p.y += p.vy; p.vy += .4; p.life--; }
+  parts = parts.filter(p => p.life > 0 && p.y < H + 40);
+}
+
+// ---------- 그리기 도구 ----------
+const FONT = 'Impact,"Black Han Sans","Malgun Gothic",sans-serif';
+const HAND = '"Gaegu","Nanum Pen Script","Segoe Print","Comic Sans MS","Malgun Gothic",cursive';
+
+function grad(y0, y1, colors) {
+  const gr = g.createLinearGradient(0, y0, 0, y1);
+  colors.forEach((c, i) => gr.addColorStop(i / (colors.length - 1), c));
+  return gr;
+}
+const GOLD = ["#fffbe0", "#ffe14d", "#b86b00", "#fff3a0", "#ff9d00"];
+
+function rainbow(x0, x1, shift) {
+  const gr = g.createLinearGradient(x0, 0, x1, 0);
+  for (let i = 0; i <= 8; i++) gr.addColorStop(i / 8, `hsl(${(i * 55 + shift) % 360} 100% 62%)`);
+  return gr;
+}
+
+// 3D 돌출 + 이중 외곽선 글씨
+function big(str, x, y, size, { fill, depth = size / 12, rot = 0, max, font = FONT, edge = "#fff" } = {}) {
+  g.save();
+  g.translate(x, y); g.rotate(rot);
+  g.font = `900 ${size}px ${font}`;
+  g.textAlign = "center"; g.textBaseline = "middle"; g.lineJoin = "round";
+  g.lineWidth = size / 6; g.strokeStyle = "#23003d";
+  g.strokeText(str, depth / 2, depth, max);
+  g.fillStyle = "#8a3b00";
+  for (let i = depth; i > 0; i -= 2) g.fillText(str, i / 2, i, max);
+  g.lineWidth = size / 11; g.strokeStyle = edge; g.strokeText(str, 0, 0, max);
+  g.lineWidth = size / 22; g.strokeStyle = "#5a0030"; g.strokeText(str, 0, 0, max);
+  g.fillStyle = fill || grad(-size / 2, size / 2, GOLD);
+  g.fillText(str, 0, 0, max);
+  g.restore();
+}
+const note = (str, x, y, size, color, rot) => big(str, x, y, size, { fill: color, depth: 0, rot, font: HAND });
+
+function emo(e, x, y, size, glow, rot = 0) {
+  g.save();
+  g.translate(x, y); g.rotate(rot);
+  g.font = `${size}px "Segoe UI Emoji","Apple Color Emoji","Noto Color Emoji",sans-serif`;
+  g.textAlign = "center"; g.textBaseline = "middle";
+  if (glow) { g.shadowColor = glow; g.shadowBlur = size / 2; }
+  g.fillText(e, 0, 0);
+  g.restore();
+}
+
+// 파티클 이모지는 한 번만 그려 재사용 (매 프레임 fillText는 몇 fps까지 떨어짐)
+const sprites = {};
+function sprite(e) {
+  if (!sprites[e]) {
+    const c = sprites[e] = document.createElement("canvas"), back = g;
+    c.width = c.height = 72;
+    g = c.getContext("2d"); emo(e, 36, 36, 48); g = back;
+  }
+  return sprites[e];
+}
+
+function star(x, y, r, n, color, inner = .45) {
+  g.beginPath();
+  for (let i = 0; i < n * 2; i++) {
+    const a = i * Math.PI / n, d = i % 2 ? r * inner : r;
+    g.lineTo(x + Math.cos(a) * d, y + Math.sin(a) * d);
+  }
+  g.closePath(); g.fillStyle = color; g.fill();
+}
+
+function plate(x, y, w, h, colors, r = 14) {
+  g.save();
+  g.shadowColor = "#ff2bd6"; g.shadowBlur = 16;
+  g.beginPath(); g.roundRect(x, y, w, h, r);
+  g.fillStyle = grad(y, y + h, colors); g.fill();
+  g.lineWidth = 7; g.strokeStyle = grad(y, y + h, GOLD); g.stroke();
+  g.shadowBlur = 0; g.lineWidth = 2; g.strokeStyle = "#fff"; g.stroke();
+  g.restore();
+}
+
+// 고정 장식은 한 번만 그려서 재사용
+function layer(draw) {
+  const c = document.createElement("canvas");
+  c.width = W; c.height = H;
+  g = c.getContext("2d"); draw(); g = main;
+  return c;
+}
+
+// 시드 난수: 장식 위치가 실행할 때마다 같게
+let seed = 7;
+const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+
+const space = layer(() => {
+  g.fillStyle = grad(0, H, ["#12003a", "#4b0082", "#c4007a", "#ff6a00", "#2a0050"]);
+  g.fillRect(0, 0, W, H);
+  for (let i = 0; i < 26; i++) {
+    const x = rnd() * W, y = rnd() * H, r = 60 + rnd() * 170;
+    const gr = g.createRadialGradient(x, y, 0, x, y, r);
+    gr.addColorStop(0, `hsla(${rnd() * 360},100%,65%,.45)`); gr.addColorStop(1, "transparent");
+    g.fillStyle = gr; g.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+  for (let i = 0; i < 600; i++) star(rnd() * W, rnd() * H, 1 + rnd() ** 3 * 9, 4, `hsl(${rnd() * 360} 100% 85%)`, .2);
+});
+
+const deco = layer(() => {
+  // 황금 날개와 타이틀 판
+  for (const side of [-1, 1])
+    for (let i = 0; i < 11; i++) {
+      g.save(); g.translate(600 + side * 290, 70); g.scale(side, 1); g.rotate(-.75 + i * .12);
+      g.beginPath(); g.ellipse(75 - i * 3, 0, 85 - i * 3, 9, 0, 0, 7);
+      g.fillStyle = grad(-9, 9, GOLD); g.fill(); g.strokeStyle = "#6b3500"; g.stroke();
+      g.restore();
+    }
+  plate(300, 24, 600, 98, ["#ff2f6d", "#a0004a", "#3d0066"], 30);
+
+  // 돈키호테식 POP
+  const pop = (x, y, w, a, b, rot) => {
+    g.save(); g.translate(x, y); g.rotate(rot);
+    plate(-w / 2, -24, w, 48, ["#fff95e", "#ffd000"], 6);
+    big(a, 0, -7, 21, { fill: "#e60012", depth: 0, max: w - 12 });
+    big(b, 0, 14, 14, { fill: "#001a8f", depth: 0, max: w - 12 });
+    g.restore();
+  };
+  pop(118, 40, 190, "激安!! 점프 무료!!", "★ 0원 ★ 평생 0원 ★", -.06);
+  pop(1082, 108, 195, "익룡 난입 주의!!", "150점부터 등장!!", .05);
+
+  const medal = (x, y, r, a, b, color) => {
+    star(x, y, r + 11, 24, grad(y - r, y + r, GOLD), .86);
+    g.beginPath(); g.arc(x, y, r - 3, 0, 7); g.fillStyle = color; g.fill();
+    big(a, x, y - 7, r * .55, { depth: 3, max: r * 1.7 });
+    big(b, x, y + r * .42, r * .34, { fill: "#fff", depth: 0, max: r * 1.6 });
+  };
+  medal(75, 140, 42, "SSR", "確定 확정", "#c4007a");
+  medal(228, 142, 34, "OFF", "LINE OK", "#0057d8");
+  medal(1118, 188, 35, "2배속", "최고속도", "#d80000");
+
+  // 수호신 줄: 후광 + 금테
+  [["🦁", 335], ["🐯", 435], ["👸", 765], ["🤖", 865]].forEach(([e, x]) => {
+    star(x, 175, 52, 18, "rgba(255,230,90,.75)", .6);
+    g.beginPath(); g.arc(x, 175, 33, 0, 7);
+    g.fillStyle = grad(142, 208, ["#6ff3ff", "#5b00c9"]); g.fill();
+    g.lineWidth = 6; g.strokeStyle = grad(142, 208, GOLD); g.stroke();
+    emo(e, x, 177, 44, "#fff");
+    emo("👑", x, 138, 26, "#ff0");
+  });
+  emo("🌿", 505, 178, 54, "#ff0", -.5); emo("🌿", 695, 178, 54, "#ff0", 2);
+  emo("🏆", 600, 172, 58, "#ffd000");
+
+  // 지면 아래: 광고 판
+  plate(26, 478, 250, 96, ["#00e0ff", "#0038b8"]);
+  plate(924, 478, 250, 96, ["#7dff5e", "#00794b"]);
+  plate(290, 478, 620, 96, ["#ff4fd0", "#6a00b8"]);
+  big("🎰 초호화 CASINO 🎰", 151, 504, 26, { max: 225 });
+  big("7️⃣7️⃣7️⃣", 151, 541, 32, { fill: "#ff2b2b", max: 220 });
+  big("100점마다 JACKPOT!", 1049, 504, 26, { max: 225 });
+  big("코인·보석 대폭발!!", 1049, 541, 23, { fill: "#fff", max: 220 });
+  big("★ 超激レア 전설의 황금 티라노 강림 ★", 600, 500, 25, { fill: "#fff", max: 590 });
+  big("점프! 점프!! JUMP!!! ジャンプ!!!!", 600, 531, 34, { max: 590 });
+  big("SPACE / ↑ / 터치 = 점프    ↓ = 숙이기    100점마다 JACKPOT", 600, 560, 17, { fill: "#7dffea", depth: 0, max: 590 });
+
+  // 가장자리 보석띠
+  const gems = ["💎", "⭐", "💖", "👑", "🔶", "🌟", "🏅", "🎀"];
+  for (let x = 14, i = 0; x < W; x += 30, i++) {
+    emo(gems[i % 8], x, 12, 23, "#fff");
+    emo(gems[(i + 3) % 8], x, 588, 23, "#fff");
+  }
+  for (let y = 44, i = 0; y < 570; y += 31, i++) {
+    emo(gems[(i + 5) % 8], 13, y, 23, "#0ff");
+    emo(gems[(i + 1) % 8], 1187, y, 23, "#f0f");
+  }
+});
+
+const lobby = layer(() => {
+  // 가운데: 폭발과 초대형 글씨
+  star(600, 335, 190, 28, "rgba(255,220,60,.5)", .62);
+  star(600, 335, 140, 20, "rgba(255,60,180,.5)", .6);
+  big("大当たり!!", 600, 300, 96, { fill: rainbow(380, 820, 0) });
+  big("全世界が震えた!! 역사적 점프 대축제", 600, 384, 32, { max: 520 });
+  note("뛰어!! 지금이야!! ♡♡", 480, 435, 22, "#fff35c", -.05);
+  note("やばい!! ★☆★", 740, 437, 22, "#8cfff1", .06);
+
+  plate(34, 232, 262, 218, ["#3b0a8f", "#12003a"]);
+  plate(904, 232, 262, 218, ["#a8005c", "#3a0040"]);
+  big("✔ 초호화 기능 CHECK ✔", 1035, 253, 22, { max: 240, depth: 2 });
+  ["SPACE·↑·터치 점프", "↓ 키로 숙이기", "100점마다 JACKPOT", "150점부터 익룡 출현",
+   "점수 오를수록 가속", "최고 점수 자동 저장", "연출 줄이기 버튼"].forEach((text, i) =>
+    big(`✅ ${text}`, 1035, 282 + i * 25, 17, { fill: i % 2 ? "#fff" : "#8cfff1", depth: 0, max: 236 }));
+  big("🏆 나의 명예의 전당 🏆", 165, 253, 22, { max: 240, depth: 2 });
+
+  // 자체 제작 도장 (실제 인증 아님)
+  [[345, 252, "점프", "最高"], [855, 252, "激アツ", "확정"], [345, 420, "설치", "불필요"], [855, 420, "超", "豪華"]]
+    .forEach(([x, y, a, b], i) => {
+      star(x, y, 36, 20, grad(y - 36, y + 36, GOLD), .84);
+      g.beginPath(); g.arc(x, y, 25, 0, 7); g.fillStyle = ["#e4007f", "#0067e0", "#008a4a", "#d80000"][i]; g.fill();
+      big(a, x, y - 8, 17, { fill: "#fff", depth: 0, max: 44 });
+      big(b, x, y + 11, 14, { depth: 0, max: 42 });
+    });
+});
+
+// ---------- 장면 ----------
+function showcase() {
+  g.save();
+  g.globalAlpha = mode === "run" ? .28 : 1;
+  g.drawImage(lobby, 0, 0);
+  ["🥇", "🥈", "🥉", "🎖️", "🏅"].forEach((medal, i) =>
+    big(`${medal} ${i + 1}위  ${top5[i] === undefined ? "-----" : pad(top5[i])}`, 165, 278 + i * 21, 20,
+      { fill: i ? "#fff" : undefined, depth: 0, max: 236 }));
+  g.restore();
+
+  // 흐르는 리본 배너
+  g.fillStyle = grad(207, 229, ["#ff2b2b", "#a00030"]); g.fillRect(24, 207, 1152, 22);
+  g.fillStyle = "#ffe14d"; g.fillRect(24, 207, 1152, 2); g.fillRect(24, 227, 1152, 2);
+  g.save();
+  g.beginPath(); g.rect(24, 207, 1152, 22); g.clip();
+  g.font = `900 16px ${FONT}`; g.textBaseline = "middle"; g.fillStyle = "#fff";
+  const msg = "★ 점프! JUMP! ジャンプ! ★ 100점마다 JACKPOT ★ 150점부터 익룡 ★ 설치 없이 오프라인 실행 ★ ";
+  const w = g.measureText(msg).width;
+  for (let x = 24 - (calm ? 0 : t * 1.5 % w); x < 1176; x += w) g.fillText(msg, x, 219);
+  g.restore();
+}
+function background() {
+  g.drawImage(space, 0, 0);
+  const spin = calm ? 0 : t * .004;
+  g.save(); g.translate(600, 250); g.rotate(spin);
+  for (let i = 0; i < 24; i++) {
+    g.rotate(Math.PI / 12);
+    g.beginPath(); g.moveTo(0, 0); g.lineTo(800, -55); g.lineTo(800, 55);
+    g.fillStyle = `hsla(${i * 45},100%,65%,.17)`; g.fill();
+  }
+  g.restore();
+
+  // 번개: 2초에 한 번, 약하게 (광과민성 고려)
+  if (!calm && t % 120 < 14) {
+    const k = t / 120 | 0;
+    let x = 250 + k * 397 % 700, y = 125;
+    g.beginPath(); g.moveTo(x, y);
+    for (let i = 0; i < 7; i++) { x += (i * 53 + k * 31) % 60 - 30; y += 45; g.lineTo(x, y); }
+    g.save(); g.shadowColor = "#7df"; g.shadowBlur = 20; g.strokeStyle = "#dff"; g.lineWidth = 4; g.stroke(); g.restore();
+  }
+  // 렌즈 플레어
+  for (const [x, y, r] of [[260, 210, 26], [985, 230, 18], [1040, 270, 9]]) {
+    const p = calm ? 1 : 1 + Math.sin(t * .05 + x) * .25;
+    star(x, y, r * 2.2 * p, 4, "rgba(255,255,255,.7)", .08);
+    star(x, y, r * p, 8, "rgba(255,240,160,.6)", .2);
+  }
+}
+
+function floating() {
+  const m = calm ? 0 : t;
+  const wob = i => Math.sin(m * .08 + i) * 4;
+  big("초대박 공룡 JACKPOT", 600, 64 + wob(0) / 2, 62, { max: 560 });
+  big("✦ SSR LEGENDARY DINO RUN ✦ 超豪華 ✦", 600, 105, 22, { fill: rainbow(330, 870, m * 2), max: 560, depth: 3 });
+  emo("👑", 600, 22 + wob(1), 38, "#ff0");
+  note("대박이야!! ♡", 262, 98 + wob(2), 20, "#fff35c", -.2);
+  note("すごい〜!! ☆", 940, 70 + wob(3), 19, "#8cfff1", .18);
+  note("눌러봐!! ↓↓", 520, 138 + wob(4), 19, "#ff9de2", -.12);
+  note("완전 레어 ♥", 956, 134 + wob(5), 20, "#fff", .14);
+  note("★대흥분★", 74, 193 + wob(6), 18, "#7dff5e", -.15);
+  note("GET!! ➜", 1045, 193 + wob(7), 19, "#ffd000", .1);
+  for (let i = 0; i < 26; i++) {
+    const x = 40 + i * 211 % 1120, y = 130 + i * 97 % 330;
+    const p = calm ? .7 : (Math.sin(m * .04 + i * 2) + 1) / 2;
+    star(x, y, 2 + p * 7, 4, `hsl(${i * 47} 100% 80%)`, .2);
+  }
+}
+
+function ground() {
+  g.fillStyle = grad(GROUND, GROUND + 15, GOLD); g.fillRect(0, GROUND, W, 15);
+  g.fillStyle = "#fff"; g.fillRect(0, GROUND, W, 3);
+  for (let x = -(s.dist % 40); x < W; x += 40) star(x, GROUND + 9, 6, 4, "#e4007f", .4);
+}
+
+function dino(y = s.y, duck = s.duck && s.y === 0) {
+  const run = s.y === 0 && mode === "run" && (s.dist / 40 | 0) % 2;
+  g.save();
+  g.translate(DX, GROUND - y);
+  // 후광
+  const alpha = g.globalAlpha;
+  g.globalAlpha = alpha * .65;
+  star(36, duck ? -22 : -42, 58, 16, "#fff27a", .65);
+  g.globalAlpha = alpha;
+  if (duck) g.scale(1.25, .62);
+  const parts = [
+    [0, -46, 10, 22], [8, -38, 12, 22], [16, -48, 30, 32], [30, -62, 18, 24],
+    [32, -76, 36, 24], [44, -34, 14, 7],
+    [20, -18, 10, run ? 10 : 18], [36, -18, 10, run ? 18 : mode === "run" && s.y === 0 ? 10 : 18],
+  ];
+  g.lineJoin = "round";
+  for (const [color, width] of [["#fff", 10], ["#3a0050", 5]]) {
+    g.strokeStyle = color; g.lineWidth = width;
+    for (const r of parts) g.strokeRect(...r);
+  }
+  g.fillStyle = grad(-76, 0, ["#fffbd0", "#ffd21f", "#ff8a00", "#ffcf33"]);
+  for (const r of parts) g.fillRect(...r);
+  g.fillStyle = "#fff"; g.fillRect(44, -71, 10, 10);
+  g.fillStyle = mode === "over" ? "#e00" : "#17002b"; g.fillRect(48, -69, 6, 6);
+  g.fillStyle = "#3a0050"; g.fillRect(52, -58, 16, 3);
+  g.drawImage(sprite("👑"), 30, -105, 36, 36);
+  g.drawImage(sprite("💎"), 15, -45, 26, 26);
+  g.restore();
+}
+
+function obstacle(o) {
+  g.save();
+  g.lineJoin = g.lineCap = "round";
+  if (o.bird) {
+    const up = calm || (t / 10 | 0) % 2 ? -22 : 32, cy = o.y + o.h / 2;
+    // 왼쪽부터: 긴 부리, 뒤로 뻗은 볏, 몸통, 꼬리 + 날개
+    g.beginPath();
+    [[0, 4], [14, -6], [30, -16], [24, -4], [44, -3], [56, 2], [40, 9], [20, 9]]
+      .forEach(([x, y]) => g.lineTo(o.x + x, cy + y));
+    g.closePath();
+    g.moveTo(o.x + 22, cy); g.lineTo(o.x + 40, cy + up); g.lineTo(o.x + 42, cy + 2); g.closePath();
+  } else {
+    g.beginPath();
+    for (let i = 0; i < o.n; i++) {
+      const x = o.x + i * 26;
+      g.roundRect(x + 8, o.y, 11, o.h, 5);
+      g.roundRect(x + 1, o.y + 12, 8, 22, 4);
+      g.roundRect(x + 18, o.y + 22, 8, 20, 4);
+    }
+  }
+  // 흰색+검정 두꺼운 테두리: 어떤 배경에서도 장애물이 보이게
+  g.strokeStyle = "#fff"; g.lineWidth = 11; g.stroke();
+  g.strokeStyle = "#000"; g.lineWidth = 6; g.stroke();
+  g.fillStyle = grad(o.y, o.y + o.h, o.bird ? ["#ff5a5a", "#d0003c"] : ["#9dff4a", "#00a651", "#006b3a"]);
+  g.fill();
+  if (o.bird) { // 눈
+    g.beginPath(); g.arc(o.x + 17, o.y + o.h / 2, 3.5, 0, 7);
+    g.fillStyle = "#fff"; g.fill();
+    g.fillStyle = "#000"; g.fillRect(o.x + 15, o.y + o.h / 2 - 2, 3, 4);
+  }
+  g.restore();
+}
+
+function ghosts() {
+  trail.forEach((p, i) => {
+    if (i % 2) return;
+    g.save();
+    const back = (trail.length - i) * 9;
+    g.translate(-back, 0);
+    g.globalAlpha = .12 + i * .035;
+    star(DX + 36, GROUND - p.y - 38, 42, 12, `hsl(${i * 55} 100% 60%)`, .7); // 무지개 잔상
+    dino(p.y, p.duck);
+    g.restore();
+  });
+}
+function effects() {
+  if (shake > 4) { // 속도선
+    g.save();
+    for (let i = 0; i < 26; i++) {
+      const a = i * Math.PI / 13 + t * .11;
+      g.beginPath(); g.moveTo(600 + Math.cos(a) * 330, 330 + Math.sin(a) * 190);
+      g.lineTo(600 + Math.cos(a) * 800, 330 + Math.sin(a) * 520);
+      g.strokeStyle = `hsla(${i * 41 + t * 7},100%,75%,${shake / 40})`; g.lineWidth = 7; g.stroke();
+    }
+    g.restore();
+  }
+  for (const f of fx) {
+    if (f.age < 0) continue;
+    g.save();
+    g.globalAlpha = 1 - f.age / 40;
+    if (f.word) {
+      const k = (40 + Math.min(f.age, 10) * 4) / 80;
+      g.translate(f.x, f.y - f.age); g.rotate(f.rot);
+      g.drawImage(wordArt[f.word], -400 * k, -80 * k, 800 * k, 160 * k);
+    }
+    else {
+      g.beginPath(); g.ellipse(f.x, f.y, f.age * 13, f.age * 7, 0, 0, 7);
+      g.strokeStyle = `hsl(${f.age * 25} 100% 65%)`; g.lineWidth = 14 - f.age / 4; g.stroke();
+    }
+    g.restore();
+  }
+}
+
+const pad = n => String(n | 0).padStart(5, "0");
+
+function hud() {
+  plate(916, 24, 258, 56, ["#26004d", "#000"]);
+  g.save();
+  g.font = `900 30px Consolas,monospace`; g.textAlign = "center"; g.textBaseline = "middle";
+  g.fillStyle = "#ffe14d"; g.fillText(`HI ${pad(best)}  ${pad(s.score)}`, 1045, 53, 238);
+  g.restore();
+  plate(28, 68, 180, 36, ["#ff2b2b", "#7a0000"]);
+  big(`현재 ${s.score | 0}점!!`, 118, 87, 23, { max: 165, depth: 2 });
+  note(`✧ ${s.score | 0} pt ✧`, 1090, 154, 18, "#fff", -.08);
+}
+
+function overlay() {
+  if (banner) {
+    const k = calm ? 1 : Math.min(1, (110 - banner) / 12);
+    g.save(); g.globalAlpha = Math.min(1, banner / 20);
+    big("★JACKPOT★", 600, 262, 55 + 55 * k, { fill: rainbow(320, 880, calm ? 0 : t * 3) });
+    big(`${(s.score / 100 | 0) * 100}점 돌파!! 大当たり!!`, 600, 335, 34, { fill: "#fff" });
+    g.restore();
+    return;
+  }
+  if (mode === "run") return;
+  plate(310, 222, 580, 200, ["rgba(70,0,110,.95)", "rgba(190,0,90,.95)"], 30);
+  if (mode === "ready") {
+    big("SSR 황금 티라노 등장!!", 600, 268, 46, { fill: rainbow(340, 860, calm ? 0 : t * 2), max: 540 });
+    big("★★★★★★★", 600, 322, 34);
+    big("SPACE 또는 터치로 START!", 600, 380, 34, { fill: "#fff", max: 540 });
+  } else if (mode === "over") {
+    big("GAME OVER", 600, 272, 62);
+    big(`${s.score | 0}점 획득!! 최고 ${best}점`, 600, 335, 34, { fill: rainbow(340, 860, 0), max: 540 });
+    big("한 번 더!! SPACE / 터치 ➜ RETRY", 600, 387, 28, { fill: "#fff", max: 540 });
+  } else {
+    big("일시정지 PAUSE", 600, 295, 52);
+    big("SPACE / 터치로 계속", 600, 368, 32, { fill: "#fff" });
+  }
+}
+
+function draw() {
+  // 흔들기 + 기울기 + 줌은 CSS로: 캔버스 안에서 변환하면 글씨를 매번 다시 그려 몇 fps까지 떨어진다
+  cv.style.transform = shake
+    ? `translate(${Math.sin(t * 1.7) * shake * .7}px,${Math.cos(t * 2.3) * shake * .6}px) ` +
+      `rotate(${Math.sin(t * .35) * shake * .13}deg) scale(${1 + shake * .0045})`
+    : "";
+  background();
+  g.drawImage(deco, 0, 0);
+  showcase();
+  floating();
+  ground();
+  effects();
+  ghosts();
+  for (const p of parts) g.drawImage(sprite(p.e), p.x - p.size * .75, p.y - p.size * .75, p.size * 1.5, p.size * 1.5);
+  s.obs.forEach(obstacle); // 장애물과 공룡은 효과보다 위에
+  dino();
+  hud();
+  overlay();
+}
+
+// 효과 글씨는 미리 한 번만 그려 둔다. 매 프레임 3D 글씨를 새로 그리면 점프 때 끊긴다
+const wordArt = {};
+Object.values(WORDS).flat().forEach((word, i) => {
+  const c = wordArt[word] = document.createElement("canvas");
+  c.width = 800; c.height = 160;
+  g = c.getContext("2d");
+  big(word, 400, 75, 80, { fill: rainbow(200, 600, i * 70), max: 720 });
+  g = main;
+});
+
+// ---------- 입력 ----------
+const setDuck = v => { s.duck = v; };
+addEventListener("keydown", e => {
+  const onButton = e.target.tagName === "BUTTON" && (e.code === "Space" || e.code === "Enter");
+  if (onButton) return;
+  if (e.code === "Space" || e.code === "ArrowUp") { e.preventDefault(); if (!e.repeat) jump(); }
+  if (e.code === "ArrowDown") { e.preventDefault(); setDuck(true); }
+});
+addEventListener("keyup", e => { if (e.code === "ArrowDown") setDuck(false); });
+cv.addEventListener("pointerdown", jump);
+const $ = id => document.getElementById(id);
+// detail 0 = 키보드로 누른 클릭
+$("jump").addEventListener("pointerdown", jump);
+$("jump").addEventListener("click", e => { if (!e.detail) jump(); });
+$("duck").addEventListener("pointerdown", () => setDuck(true));
+for (const type of ["pointerup", "pointercancel"]) addEventListener(type, () => setDuck(false));
+$("duck").addEventListener("keydown", e => { if (e.code === "Space" || e.code === "Enter") setDuck(true); });
+$("duck").addEventListener("keyup", () => setDuck(false));
+const calmBtn = $("calm");
+const showCalm = () => { calmBtn.setAttribute("aria-pressed", calm); calmBtn.textContent = calm ? "🎉 연출 최대로" : "✨ 연출 줄이기"; };
+calmBtn.addEventListener("click", () => { calm = !calm; parts = []; fx = []; trail = []; shake = 0; showCalm(); });
+showCalm();
+const pause = () => { if (mode === "run") mode = "paused"; setDuck(false); };
+addEventListener("blur", pause);
+document.addEventListener("visibilitychange", () => { if (document.hidden) pause(); });
+
+// ---------- 자체 점검: dino.html?test ----------
+if (location.search === "?test") {
+  const ok = (c, m) => { if (!c) throw new Error("self-test 실패: " + m); };
+  const mid = { x: DX + 20, y: GROUND - 86, w: 40, h: 32 };
+  ok(hit(dinoBox({ y: 0, duck: false }), mid), "서 있으면 가운데 익룡에 맞아야 함");
+  ok(!hit(dinoBox({ y: 0, duck: true }), mid), "숙이면 가운데 익룡을 피해야 함");
+  ok(speedAt(0) === 8 && speedAt(100) === 9 && speedAt(1e6) === 16, "속도 곡선");
+  let y = 0, vy = 15, above = 0;
+  do { y += vy; vy -= .8; if (y > 74) above++; } while (y > 0);
+  ok(above * speedAt(0) > 3 * 26 + 44, "점프로 가장 큰 선인장을 넘을 수 있어야 함");
+  ok(String(addScore([50, 40, 30, 20, 10], 35)) === "50,40,35,30,20", "순위표는 상위 5개만");
+  console.log("self-test OK");
+}
+
+// 60Hz 고정 스텝: 모니터 주사율과 무관하게 같은 속도
+let last = performance.now(), acc = 0;
+requestAnimationFrame(function frame(now) {
+  acc += Math.min(now - last, 100); last = now;
+  while (acc >= 1000 / 60) { step(); acc -= 1000 / 60; }
+  draw();
+  requestAnimationFrame(frame);
+});
+</script>
+</body>
+</html>
