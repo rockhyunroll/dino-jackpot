@@ -8,7 +8,9 @@ HTML 파일 하나, 순수 JavaScript와 Canvas만 사용합니다. 설치도 �
 
 ## 실행 방법
 
-`dino.html`을 내려받아 브라우저로 열면 됩니다. 인터넷 연결 없이 동작합니다.
+### 👉 [바로 플레이하기](https://rockhyunroll.github.io/dino-jackpot/)
+
+또는 `index.html`을 내려받아 브라우저로 열면 인터넷 연결 없이 동작합니다.
 
 ## 조작법
 
